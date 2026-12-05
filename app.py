@@ -1,183 +1,176 @@
+"""2017–2018 Spotify × Music4All 음향 분석 대시보드."""
 from pathlib import Path
-
+import json
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-
-ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "data" if (ROOT / "data").is_dir() else ROOT
-BLUE = "#2463A6"
-COLORS = {"인기 상위": "#e76f66", "중간 그룹": "#6b9df8", "인기 하위": "#13ad55"}
-FEATURES = {
-    "lowlevel.average_loudness": "평균 음량",
-    "rhythm.danceability": "춤추기 좋은 리듬",
-    "rhythm.bpm": "빠르기 (BPM)",
-    "lowlevel.spectral_centroid.mean": "소리의 밝기",
-    "lowlevel.spectral_entropy.mean": "소리의 복잡성",
-    "lowlevel.spectral_flux.mean": "소리 변화량",
-    "lowlevel.spectral_rolloff.mean": "고음역 비중",
-    "lowlevel.zerocrossingrate.mean": "고주파 변화",
-    "rhythm.onset_rate": "소리 시작 빈도",
-    "tonal.chords_changes_rate": "화음 변화 빈도",
-    "tonal.tuning_diatonic_strength": "조성 강도",
-}
-
+DATA=Path(__file__).resolve().parent/"data"
+GREEN="#166345"; DARK="#0D3D2D"; LIGHT="#A8CDBB"; GOLD="#E5AA24"
+FEATURES={"lowlevel.average_loudness":"평균 음량","rhythm.danceability":"춤추기 좋은 리듬",
+"rhythm.bpm":"빠르기 (BPM)","lowlevel.spectral_centroid.mean":"소리의 밝기",
+"lowlevel.spectral_entropy.mean":"스펙트럼 복잡성","lowlevel.spectral_flux.mean":"소리 변화량",
+"lowlevel.spectral_rolloff.mean":"고음역 비중","lowlevel.zerocrossingrate.mean":"영교차율",
+"rhythm.onset_rate":"소리 시작 빈도","tonal.chords_changes_rate":"화음 변화 빈도",
+"tonal.tuning_diatonic_strength":"조성 강도"}
+GROUP_COLORS={"인기 상위":GOLD,"중간":LIGHT,"인기 하위":GREEN}
+GLOBAL_COLORS={"Global 미진입":"#ABB6AF","하위 25%":"#A8CDBB","25–50%":"#74A58A","50–75%":"#368266","상위 25%":GOLD}
+st.set_page_config(page_title="Data 1 | 음향과 글로벌 확산",layout="wide")
+st.markdown("""<style>.stApp{background:#fff;color:#183C2D}h1,h2,h3{color:#0D3D2D!important}
+[data-testid="stMetric"]{background:#F5F8F6;border:1px solid #E3EBE6;border-radius:10px;padding:12px}
+div[data-baseweb="tab-list"]{gap:12px}div[data-baseweb="tab"]{font-weight:600}</style>""",unsafe_allow_html=True)
 
 @st.cache_data(show_spinner=False)
-def load_data():
-    return {
-        "songs": pd.read_csv(DATA / "songs.csv.gz"),
-        "artist": pd.read_csv(DATA / "artist_dist.csv"),
-        "variance": pd.read_csv(DATA / "variance.csv"),
-        "global": pd.read_csv(DATA / "global_feature_results.csv"),
-        "effect": pd.read_csv(DATA / "global_effect.csv"),
-        "expansion": pd.read_csv(DATA / "expansion_regression.csv"),
-    }
+def load():
+    required=["songs_v2.csv.gz","loadings_v2.csv.gz","artist_dist_v2.csv","cv_results_v2.csv","forest_v2.csv","summary_v2.json","variance.csv"]
+    missing=[f for f in required if not (DATA/f).exists()]
+    if missing: raise FileNotFoundError(", ".join(missing))
+    return (pd.read_csv(DATA/required[0]),pd.read_csv(DATA/required[1]),pd.read_csv(DATA/required[2]),
+            pd.read_csv(DATA/required[3]),pd.read_csv(DATA/required[4]),
+            json.loads((DATA/required[5]).read_text(encoding="utf-8")),pd.read_csv(DATA/required[6]))
 
-
-def style_figure(fig, height=390):
-    fig.update_layout(
-        height=height,
-        template="plotly_white",
-        font=dict(family="Arial, sans-serif", size=14),
-        margin=dict(l=20, r=20, t=35, b=40),
-        legend_title_text="",
-    )
+def finish(fig,height=400):
+    fig.update_layout(height=height,template="plotly_white",font=dict(family="Arial",size=13,color=DARK),
+        margin=dict(l=16,r=18,t=42,b=25),paper_bgcolor="white",plot_bgcolor="white",legend_title_text="")
+    fig.update_xaxes(gridcolor="#E9EFEB",zeroline=False)
+    fig.update_yaxes(gridcolor="#E9EFEB",zeroline=False)
     return fig
 
+def pcs(df): return sorted([c for c in df if c.startswith("PC") and c[2:].isdigit()],key=lambda c:int(c[2:]))
 
-def draw_variance(variance):
-    k = int(variance.loc[variance["cumulative"].ge(.90), "pc"].iloc[0])
-    retained = variance.loc[variance["pc"].eq(k), "cumulative"].iloc[0]
-    fig = go.Figure(go.Scatter(
-        x=variance["pc"], y=variance["cumulative"] * 100,
-        mode="lines", line=dict(color=BLUE, width=2), hovertemplate="PC %{x}개 · %{y:.1f}%<extra></extra>"))
-    fig.add_hline(y=90, line_dash="dash", line_color="#d34a43")
-    fig.add_vline(x=k, line_dash="dash", line_color="#555")
-    fig.add_trace(go.Scatter(x=[k], y=[retained * 100], mode="markers+text",
-        text=[f"PC {k}개 · {retained * 100:.1f}%"], textposition="top right",
-        marker=dict(color="#d34a43", size=9), showlegend=False,
-        hovertemplate=f"PC {k}개 · {retained * 100:.1f}%<extra></extra>"))
-    fig.update_xaxes(title="주성분 수", tickvals=sorted(set([0, k, 200, 400, 600, 800])))
-    fig.update_yaxes(title="누적 설명 분산 (%)", range=[0, 102])
-    return style_figure(fig, 280), k, retained
+def pca_section(loadings,variance):
+    st.subheader("공통 음향 PCA")
+    k=int(variance.loc[variance.cumulative.ge(.9),"pc"].iloc[0])
+    retained=float(variance.loc[variance.pc.eq(k),"cumulative"].iloc[0])
+    left,right=st.columns([1.8,1])
+    with left:
+        fig=go.Figure()
+        fig.add_trace(go.Bar(x=variance.pc,y=variance.cumulative.diff().fillna(variance.cumulative)*100,
+            name="PC별 설명 분산",marker_color=LIGHT,opacity=.75,yaxis="y2"))
+        fig.add_trace(go.Scatter(x=variance.pc,y=variance.cumulative*100,name="누적 설명 분산",line=dict(color=GREEN,width=3)))
+        fig.add_hline(y=90,line_dash="dash",line_color=GOLD)
+        fig.add_vline(x=k,line_dash="dot",line_color=DARK)
+        fig.add_annotation(x=k,y=90,text=f"{k}개 · {retained:.1%}",showarrow=True,ax=50,ay=-38)
+        fig.update_layout(yaxis=dict(title="누적 설명 분산 (%)",range=[0,102]),
+            yaxis2=dict(title="PC별 (%)",overlaying="y",side="right",showgrid=False),legend=dict(orientation="h",y=1.15))
+        fig.update_xaxes(title="주성분 수",tickvals=sorted(set([1,k,200,400,600,800])))
+        st.plotly_chart(finish(fig,330),width="stretch")
+    with right:
+        selected=st.selectbox("Loading 확인",[f"PC{i}" for i in range(1,min(k,20)+1)])
+        g=loadings[["feature",selected]].copy().assign(absvalue=lambda x:x[selected].abs()).nlargest(12,"absvalue")
+        g["label"]=g.feature.map(FEATURES).fillna(g.feature)
+        bar=px.bar(g.sort_values(selected),x=selected,y="label",orientation="h",color=selected,
+            color_continuous_scale=[[0,LIGHT],[.5,"#E9EFEB"],[1,GREEN]],labels={selected:"Loading","label":""})
+        bar.update_coloraxes(showscale=False)
+        st.plotly_chart(finish(bar,330),width="stretch")
+    st.caption(f"원본 음향 열 1,024개 가운데 이 표본에서 분석 가능한 {len(loadings)}개를 표준화해 PCA에 사용했습니다. {k}개 주성분이 음향 분산의 {retained:.1%}를 설명합니다. Loading은 PC에 기여하는 변수와 방향입니다.")
 
+def artist_tab(songs,dist,summary):
+    st.subheader("같은 아티스트의 인기곡은 비슷한 소리일까?")
+    result=summary["artist_test"]
+    st.caption(f"Global 90일 차트 스트리밍으로 아티스트 내부 상·하위 구분 · {result['artists']}명 · 거리는 전체 PC에서 계산")
+    names=dist[["artist","artist_name"]].drop_duplicates().sort_values("artist_name")
+    selected=st.selectbox("아티스트",names.artist.tolist(),format_func=lambda x:names.loc[names.artist.eq(x),"artist_name"].iloc[0])
+    c1,c2=st.columns(2)
+    x=c1.selectbox("가로축",pcs(songs),index=0,key="artist_x")
+    y=c2.selectbox("세로축",pcs(songs),index=1,key="artist_y")
+    chosen=songs[songs.artist.eq(selected)].copy()
+    chosen["Global 스트리밍"]=chosen.global_streams_90d.map(lambda v:f"{v:,.0f}")
+    fig=px.scatter(chosen,x=x,y=y,color="artist_group",hover_name="track_name",
+        hover_data={"Global 스트리밍":True,"new_countries_8_90":True,x:":.2f",y:":.2f"},
+        color_discrete_map=GROUP_COLORS,category_orders={"artist_group":["인기 상위","중간","인기 하위"]},
+        labels={"artist_group":"인기 그룹","new_countries_8_90":"추가 국가"})
+    fig.update_traces(marker=dict(size=12,line=dict(color="white",width=1)))
+    st.plotly_chart(finish(fig,420),width="stretch")
+    st.caption("점 하나가 곡 하나입니다. 산점도는 선택한 PC 두 개만, 아래 거리 비교는 선택된 PC 전체를 사용합니다.")
+    labels={"hh":"인기–인기","hl":"인기–비인기","ll":"비인기–비인기"}
+    long=dist.melt(id_vars=["artist","artist_name"],value_vars=list(labels),var_name="type",value_name="distance")
+    long.type=long.type.map(labels)
+    box=px.box(long,x="type",y="distance",points="all",hover_name="artist_name",
+        category_orders={"type":list(labels.values())},labels={"type":"곡 조합","distance":"아티스트별 평균 음향 거리"})
+    box.update_traces(marker_color=GREEN,line_color=DARK)
+    st.plotly_chart(finish(box,355),width="stretch")
+    direction="가까웠습니다" if result["estimate"]<0 else "멀었습니다"
+    st.caption(f"인기–인기 거리는 인기–비인기보다 평균 {abs(result['estimate']):.2f}만큼 {direction} 95% bootstrap 구간 {result['ci_low']:.2f}~{result['ci_high']:.2f}, 아티스트 내 순열검정 p={result['p']:.3f}. 거리가 작을수록 소리가 비슷합니다.")
+    with st.expander("분석 기준"):
+        st.write("Global 차트에서 관측된 90일 스트리밍으로 아티스트 안의 순위를 매겼습니다. 매칭 곡 5곡 이상이며 상·하위 각 2곡 이상인 아티스트를 포함합니다. 미진입곡의 관측 스트리밍 0은 실제 전체 재생 수 0을 뜻하지 않습니다. 곡 쌍이 아니라 아티스트를 검정 단위로 사용했습니다.")
 
-def artist_tab(songs, artist_dist):
-    st.subheader("같은 아티스트의 인기곡은 음향적으로 비슷할까?")
-    st.caption("음향 데이터와 매칭된 곡이 5곡 이상이고 인기 상·하위 곡을 구분할 수 있는 아티스트 26명")
-    choices = artist_dist[["artist", "artist_name"]].drop_duplicates().sort_values("artist_name")
-    names = dict(zip(choices["artist"], choices["artist_name"]))
-    artist = st.selectbox("아티스트 선택", choices["artist"].tolist(), format_func=lambda x: names[x])
-    chosen = songs.loc[songs["artist"].eq(artist)].copy()
-    chosen["Global 90일 스트리밍"] = chosen["global_streams_90d"].map("{:,.0f}".format)
-    fig = px.scatter(chosen, x="PC1", y="PC2", color="artist_hit_label",
-        color_discrete_map=COLORS,
-        category_orders={"artist_hit_label": ["인기 상위", "중간 그룹", "인기 하위"]},
-        hover_name="track_name",
-        hover_data={"Global 90일 스트리밍": True, "new_countries_8_90": True,
-                    "PC1": ":.2f", "PC2": ":.2f"},
-        labels={"artist_hit_label": "인기 그룹", "new_countries_8_90": "추가 국가"})
-    fig.update_traces(marker_size=11)
-    st.plotly_chart(style_figure(fig), width="stretch")
-
-    long = artist_dist.melt(id_vars=["artist", "artist_name"], value_vars=["hh", "hl", "ll"],
-        var_name="group", value_name="distance")
-    labels = {"hh": "인기–인기", "hl": "인기–비인기", "ll": "비인기–비인기"}
-    long["group"] = long["group"].map(labels)
-    box = px.box(long, x="group", y="distance", points="all", hover_name="artist_name",
-        category_orders={"group": list(labels.values())},
-        labels={"group": "", "distance": "아티스트별 평균 PCA 거리"})
-    box.update_traces(marker=dict(color="#333", size=6), line_color=BLUE)
-    st.plotly_chart(style_figure(box, 350), width="stretch")
-
-
-def global_tab(songs, results, effect):
-    st.subheader("글로벌 차트 인기와 관련된 음향 특성은 무엇일까?")
-    st.caption("Global 차트 진입곡 257곡 · 대표 음향 특성 11개")
-    shown = results.copy()
-    shown["음향 특성"] = shown["feature"].map(FEATURES)
-    shown["스트리밍 변화 (%)"] = (np.expm1(shown["estimate"]) * 100).round(1)
-    shown["보정 q값"] = shown["q"].round(3)
-    shown = shown.sort_values(["q", "p"])
-    st.dataframe(shown[["음향 특성", "스트리밍 변화 (%)", "보정 q값"]],
-        hide_index=True, width="stretch")
-
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=effect["x"], y=effect["high"], mode="lines",
-        line=dict(width=0), showlegend=False, hoverinfo="skip"))
-    fig.add_trace(go.Scatter(x=effect["x"], y=effect["low"], mode="lines",
-        line=dict(width=0), fill="tonexty", fillcolor="rgba(36,99,166,.18)",
-        showlegend=False, hoverinfo="skip"))
-    fig.add_trace(go.Scatter(x=effect["x"], y=effect["y"], mode="lines",
-        line=dict(color=BLUE, width=3), showlegend=False,
-        hovertemplate="표준화 값 %{x:.2f}<br>예상 스트리밍 %{y:,.0f}<extra></extra>"))
-    fig.update_xaxes(title="소리 시작 빈도 (표준화 값)")
-    fig.update_yaxes(title="예상 Global 90일 차트 스트리밍", tickformat=",")
-    st.plotly_chart(style_figure(fig), width="stretch")
-
-
-def expansion_tab(songs, regression):
-    st.subheader("많이 들리는 소리가 더 많은 국가로 퍼질까?")
-    groups = pd.cut(songs["new_countries_8_90"], bins=[-1, 0, 3, 10, np.inf],
-                    labels=["0", "1–3", "4–10", "11+"])
-    matrix = []
-    for feature in FEATURES:
-        col = "z_" + feature.replace(".", "_")
-        matrix.append(songs.groupby(groups, observed=False)[col].mean().tolist())
-    heat = go.Figure(go.Heatmap(z=matrix, x=["0", "1–3", "4–10", "11+"],
-        y=list(FEATURES.values()), colorscale="RdBu", reversescale=True,
-        zmid=0, zmin=-.5, zmax=.5,
-        colorbar=dict(title="표준화<br>평균 차이"),
-        hovertemplate="추가 국가 %{x}<br>%{y}: %{z:.2f}<extra></extra>"))
+def global_tab(songs,summary):
+    st.subheader("글로벌 인기곡은 같은 소리를 공유할까?")
+    g=songs[songs.global_group.ne("Global 미진입")]
+    groups=["하위 25%","25–50%","50–75%","상위 25%"]
+    st.caption(f"Global 차트 진입 {len(g)}곡의 관측 스트리밍 순위로 4등분 · 미진입 {len(songs)-len(g)}곡은 별도")
+    matrix=[[g.loc[g.global_group.eq(x),"z_"+f.replace(".","_")].mean() for x in groups] for f in FEATURES]
+    heat=go.Figure(go.Heatmap(z=matrix,x=groups,y=list(FEATURES.values()),zmid=0,
+        colorscale=[[0,LIGHT],[.5,"#F7F9F7"],[1,GOLD]],colorbar=dict(title="표준화<br>평균"),
+        hovertemplate="%{x}<br>%{y}: %{z:.2f}<extra></extra>"))
     heat.update_yaxes(autorange="reversed")
-    heat.update_xaxes(title="8–90일 새 진입 국가 수")
-    st.plotly_chart(style_figure(heat, 420), width="stretch")
-    st.caption("색은 각 확산 그룹의 음향 변수 평균을 전체 표본의 표준화 기준으로 나타냅니다.")
+    st.plotly_chart(finish(heat,470),width="stretch")
+    st.caption("열은 Global 스트리밍 순위, 행은 음향 변수입니다. 그룹별 곡 수: "+" · ".join(f"{x} {sum(g.global_group.eq(x))}곡" for x in groups))
+    c1,c2=st.columns(2)
+    x=c1.selectbox("가로축",pcs(songs),index=0,key="global_x")
+    y=c2.selectbox("세로축",pcs(songs),index=1,key="global_y")
+    fig=px.scatter(songs,x=x,y=y,color="global_group",hover_name="track_name",
+        hover_data={"artist_name":True,"global_streams_90d":":,.0f",x:":.2f",y:":.2f"},
+        color_discrete_map=GLOBAL_COLORS,category_orders={"global_group":["Global 미진입"]+groups},
+        labels={"global_group":"Global 성과","artist_name":"아티스트","global_streams_90d":"90일 Global 스트리밍"})
+    fig.update_traces(marker=dict(size=7,opacity=.65))
+    st.plotly_chart(finish(fig,430),width="stretch")
+    r=summary["global_test"]
+    st.caption(f"PC 산점도와 별개로, 전체 주성분에서 서로 다른 아티스트의 곡만 비교했습니다. 상위–상위 거리 {r['hh']:.2f}, 상위–하위 {r['hl']:.2f}, 차이 {r['delta']:+.2f}. 작을수록 비슷합니다. 두 그룹에 모두 속한 아티스트가 적어 그룹 차이의 통계 검정은 결론에 사용하지 않았습니다.")
+    with st.expander("분석 기준"):
+        st.write("인기는 Global 차트에서 실제 관측된 90일 누적 스트리밍입니다. 국가 진입 수는 인기 순위에 쓰지 않습니다. 동점은 곡 ID 순서로 나눴습니다. Global 미진입곡은 하위 25%가 아닙니다.")
 
-    stage = st.selectbox("결과", ["진입 여부", "진입 후 국가 수"])
-    rows = regression.loc[regression["adjusted"].eq(True) & regression["type"].eq(stage)].copy()
-    rows = rows.sort_values("ratio")
-    if rows.empty:
-        st.error("표시할 회귀 결과가 없습니다.")
-        return
-    fig = go.Figure(go.Scatter(
-        x=rows["ratio"], y=rows["feature"], mode="markers",
-        marker=dict(size=10, color=np.where(rows["q"].lt(.05), "#c62828", BLUE)),
-        error_x=dict(type="data", symmetric=False,
-                     array=rows["high"] - rows["ratio"],
-                     arrayminus=rows["ratio"] - rows["low"]),
-        customdata=np.column_stack([rows["q"], rows["low"], rows["high"]]),
-        hovertemplate="%{y}<br>배율 %{x:.2f}<br>95% 구간 %{customdata[1]:.2f}–%{customdata[2]:.2f}<br>q %{customdata[0]:.3f}<extra></extra>"))
-    fig.add_vline(x=1, line_dash="dash", line_color="#666")
-    fig.update_xaxes(title="배율")
-    fig.update_yaxes(title="")
-    st.plotly_chart(style_figure(fig, 470), width="stretch")
+def expansion_tab(songs,cv,forest,summary):
+    st.subheader("음향 정보가 새 국가 진입을 설명할까?")
+    st.caption(f"8–90일에 새 국가 차트에 들어간 곡 {summary['expanded']} / {len(songs)}곡 · Global은 국가 수에서 제외")
+    stage=st.radio("보정 수준",["배경 보정","첫 주 반응 추가"],horizontal=True)
+    f=forest[forest.stage.eq(stage)].copy()
+    f["label"]=f.feature.str.removeprefix("z_").str.replace("_",".").map(FEATURES).fillna(f.feature)
+    valid=f.dropna(subset=["or","low","high"]).sort_values("or")
+    if len(valid):
+        fig=go.Figure(go.Scatter(x=valid["or"],y=valid.label,mode="markers",
+            marker=dict(size=10,color=np.where(valid.q.lt(.05),GOLD,GREEN)),
+            error_x=dict(type="data",symmetric=False,array=valid.high-valid["or"],arrayminus=valid["or"]-valid.low),
+            customdata=np.stack([valid.q,valid.low,valid.high],axis=1),
+            hovertemplate="%{y}<br>OR %{x:.2f}<br>95% 구간 %{customdata[1]:.2f}–%{customdata[2]:.2f}<br>q %{customdata[0]:.3f}<extra></extra>"))
+        fig.add_vline(x=1,line_dash="dash",line_color="#888")
+        fig.update_xaxes(title="새 국가 진입 오즈비 (음향 변수 1 표준편차 증가)")
+        st.plotly_chart(finish(fig,470),width="stretch")
+        st.caption(f"점은 오즈비, 가로선은 95% 구간입니다. 황금색은 11개 변수의 FDR 보정 q<0.05입니다. 유효한 모형 {len(valid)}/11개.")
+    else: st.warning("이 표본에서는 음향 변수 회귀가 수렴하지 않았습니다.")
+    fig=go.Figure()
+    for col,label,color,symbol in [("roc_auc","ROC-AUC",GREEN,"circle"),("pr_auc","PR-AUC",GOLD,"diamond")]:
+        fig.add_trace(go.Scatter(x=cv[col],y=cv.model,mode="markers",name=label,marker=dict(color=color,size=13,symbol=symbol),
+            hovertemplate="%{y}: %{x:.3f}<extra></extra>"))
+    fig.update_xaxes(title="아티스트 분리 5-fold 교차검증 점수",range=[0,1])
+    fig.update_yaxes(title="",autorange="reversed")
+    st.plotly_chart(finish(fig,330),width="stretch")
+    base=cv.set_index("model").loc["B · 배경+첫 주"]
+    named=cv.set_index("model").loc["C · B+대표 음향"]
+    pca=cv.set_index("model").loc["D · B+전체 음향 PCA"]
+    ci=summary["cv_delta_ci"]
+    st.caption(f"대표 음향 추가: ROC-AUC {named.roc_auc-base.roc_auc:+.3f} (95% 구간 {ci['representative']['low']:+.3f}~{ci['representative']['high']:+.3f}), PR-AUC {named.pr_auc-base.pr_auc:+.3f}. 전체 PCA 추가: ROC-AUC {pca.roc_auc-base.roc_auc:+.3f} (95% 구간 {ci['pca']['low']:+.3f}~{ci['pca']['high']:+.3f}), PR-AUC {pca.pr_auc-base.pr_auc:+.3f}. 같은 곡과 분할, 아티스트 단위 재표집을 사용했습니다.")
+    with st.expander("모형과 한계"):
+        st.write("A=진입 연도·최초 시장, B=A+첫 7일 스트리밍·국가 수·활동일, C=B+대표 음향 11개, D=B+학습 폴드에서 새로 계산한 전체 음향 PCA입니다. 모두 로지스틱 회귀입니다. 같은 색의 점끼리 비교하세요. 회귀 신뢰구간은 아티스트 군집을 보정하지 않은 일반 구간입니다. 아티스트의 이전 차트 성과와 레이블은 현재 앱 표본에 없어 보정하지 않았습니다. 관계는 인과효과를 뜻하지 않습니다.")
 
-
-st.set_page_config(page_title="Data 1 | 음향 특성과 글로벌 확산", layout="wide")
-st.title("음향 특성과 글로벌 확산")
-st.caption("2017-01-01부터 2018-12-31까지 · Spotify Daily Charts × Music4All-Onion Essentia")
-
-data = load_data()
-songs = data["songs"]
-variance_chart, n_pc, retained = draw_variance(data["variance"])
-cols = st.columns(4)
-cols[0].metric("분석 곡", f"{len(songs):,}곡")
-cols[1].metric("아티스트", f"{songs['artist'].nunique():,}명")
-cols[2].metric("원본 음향 변수", "1,024개")
-cols[3].metric("90% 보존 주성분", f"{n_pc}개")
-
-st.subheader("공통 음향 PCA")
-st.plotly_chart(variance_chart, width="stretch")
-tab1, tab2, tab3 = st.tabs([
-    "1. 같은 아티스트의 인기곡", "2. 글로벌 인기와 음향 특성", "3. 음향 특성과 국가 확산"])
-with tab1:
-    artist_tab(songs, data["artist"])
-with tab2:
-    global_tab(songs, data["global"], data["effect"])
-with tab3:
-    expansion_tab(songs, data["expansion"])
+st.title("음향의 소리, 글로벌 인기와 확산")
+st.caption("2017-01-01 ~ 2018-12-31 · Spotify Daily Charts × Music4All-Onion Essentia")
+try: songs,loadings,dist,cv,forest,summary,variance=load()
+except Exception as e:
+    st.error(f"분석 파일을 읽을 수 없습니다: {e}")
+    st.stop()
+metrics=st.columns(5)
+values=[len(songs),songs.artist.nunique(),1024,len(loadings),int(variance.loc[variance.cumulative.ge(.9),"pc"].iloc[0])]
+for box,label,value in zip(metrics,["분석 곡","아티스트","원본 음향 열","PCA 사용 열","90% 보존 PC"],values):
+    box.metric(label,f"{value:,}")
+if "chart_tracks" in summary:
+    st.caption(f"2017–2018 차트 곡 {summary['chart_tracks']:,}곡 중 음향 ID 매칭 {summary['matched_tracks']:,}곡 ({summary['matched_tracks']/summary['chart_tracks']:.1%}); 90일 관측·분석 조건 적용 후 {len(songs):,}곡")
+pca_section(loadings,variance)
+t1,t2,t3=st.tabs(["1. 아티스트 안의 인기곡","2. 글로벌 인기곡의 소리","3. 새 국가로의 확산"])
+with t1: artist_tab(songs,dist,summary)
+with t2: global_tab(songs,summary)
+with t3: expansion_tab(songs,cv,forest,summary)
+st.caption("차트·음향 데이터에 모두 매칭되고 90일 관측 조건을 만족한 곡만 포함합니다. 이 결과를 전체 차트 곡이나 최근 음악 전체로 일반화할 수 없습니다.")

@@ -1,8 +1,8 @@
-# Data 1 Streamlit 앱
+# Data 1 Streamlit 앱 (2017–2018)
 
-현재 R Shiny Data 1의 세 분석 화면을 팀원 공유용으로 옮긴 별도 앱입니다. R Shiny 원본은 `../shiny_app/releases/shiny_2026-12-05/`에 보관했습니다.
+이 폴더는 기존 Streamlit 앱을 개정한 버전입니다. 바로 이전 버전은 `../streamlit_data1_v1_2026-12-05/`에 보관했습니다. R Shiny 원본은 `../shiny_app/releases/shiny_2026-12-05/`에 있습니다.
 
-## 로컬 실행
+## 앱 실행
 
 ```powershell
 cd outputs/audio_feature_analysis/streamlit_data1
@@ -10,8 +10,16 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-## 링크로 공유하기
+앱은 `data/`의 사전 계산 파일만 읽으므로 원본 11GB 차트 파일을 앱 실행 시 다시 읽지 않습니다. GitHub와 Streamlit Community Cloud에는 `app.py`, `requirements.txt`, `data/`의 앱 전용 파일만 올리면 됩니다. `raw_audio_v2.parquet`와 `cv_predictions_v2.csv.gz`는 분석 재현 및 검증용이며 앱 배포에는 필요하지 않습니다.
 
-이 폴더의 `app.py`, `requirements.txt`, 데이터 파일을 GitHub 저장소에 올린 뒤 Streamlit Community Cloud에서 앱 파일을 `app.py`로 지정해 배포합니다. GitHub 업로드 화면에서 파일을 한꺼번에 선택하여 데이터 파일이 저장소 최상위에 놓여도 앱이 읽습니다. 공유할 때는 배포된 URL을 팀원에게 전달합니다. `127.0.0.1` 주소는 실행한 컴퓨터에서만 열립니다.
+## 분석 결과를 다시 계산할 때
 
-`data/`는 R Shiny에서 실제 사용한 2017–2018년 분석 결과를 내보낸 파일입니다. 원본 데이터나 분석 결과를 갱신한 경우 Windows의 R 4.6.1에서 `Rscript export_data.R`을 실행해 다시 만듭니다. 앱 실행 중에는 PCA와 회귀를 재계산하지 않습니다.
+R에서 `export_v2.R`을 실행해 기존 RDS의 전체 PCA 점수와 loading을 내보냅니다. 그다음 `python analyze_v2.py`를 실행합니다. 분석 스크립트에는 `numpy`, `pandas`, `scipy`, `scikit-learn`, `statsmodels`, `pyarrow`가 필요합니다. 기존 차트–음향 매칭 및 90일 표본은 그대로 사용하고, 원본 음향 830개 열은 교차검증의 학습 폴드에서 다시 표준화하고 PCA를 적합합니다.
+
+## 분석 기준과 한계
+
+- 2017–2018 최초 차트 진입 곡 중 차트·음향 매칭과 90일 관측 조건을 만족한 1,037곡을 분석합니다.
+- 원본 음향 열은 1,024개이며 현재 표본에서 유효한 열은 830개입니다. 전체 표본 PCA에서 90% 설명 분산은 108개 PC입니다. 교차검증에서는 학습 폴드에 맞춰 PC 수가 달라질 수 있습니다.
+- Global 인기 지표는 90일 Global 차트의 관측 누적 스트리밍입니다. Global 미진입은 실제 전체 스트리밍 0을 뜻하지 않습니다.
+- 새 국가 진입은 최초 차트 진입 뒤 8–90일에 처음 들어간 국가 차트를 뜻하며 Global 차트는 국가에서 제외합니다.
+- 현재 앱 표본에는 아티스트의 진입 이전 차트 성과와 레이블이 없어 해당 변수를 보정하지 않습니다. 로지스틱 회귀의 일반 신뢰구간은 아티스트 군집을 보정하지 않았습니다. 그룹별 분석과 예측 성능은 관계를 보여주며 인과효과를 뜻하지 않습니다.

@@ -132,7 +132,7 @@ def global_distance(df, pc):
             "p":float((1+np.sum(np.array(null)<=obs))/(len(null)+1)),"n":len(g)}
 
 
-def score_cv(df, raw, named):
+def score_cv(df, raw, named, suffix=""):
     y=(df.new_countries_8_90>0).astype(int).to_numpy()
     # 같은 아티스트의 곡은 학습과 평가에 동시에 두지 않는다.
     splits=list(StratifiedGroupKFold(n_splits=5,shuffle=True,random_state=SEED).split(df,y,df.artist))
@@ -169,7 +169,7 @@ def score_cv(df, raw, named):
                           for i,p in zip(te,pred))
         print(f"fold {fold}: train {len(tr)}, test {len(te)}, PCs {pca.n_components_}",flush=True)
     pred=pd.DataFrame(output)
-    pred.to_csv(DATA/"cv_predictions_v2.csv.gz",index=False,compression="gzip")
+    pred.to_csv(DATA/f"cv_predictions{suffix}_v2.csv.gz",index=False,compression="gzip")
     summary=[]
     for model,g in pred.groupby("model",sort=False):
         summary.append({"model":model,"roc_auc":roc_auc_score(g.actual,g.pred),
@@ -177,9 +177,9 @@ def score_cv(df, raw, named):
     return pd.DataFrame(summary)
 
 
-def cv_deltas(df):
+def cv_deltas(df, suffix=""):
     """같은 예측 곡을 아티스트 단위로 재표집한 성능 차이 구간."""
-    pred=pd.read_csv(DATA/"cv_predictions_v2.csv.gz")
+    pred=pd.read_csv(DATA/f"cv_predictions{suffix}_v2.csv.gz")
     table=pred.pivot(index="row",columns="model",values="pred")
     actual=pred[pred.model.eq("B · 배경+첫 주")].set_index("row").actual.loc[table.index].to_numpy()
     artists=df.artist.iloc[table.index].to_numpy()
@@ -203,7 +203,8 @@ def forest(df,named):
     rows=[]; y=(df.new_countries_8_90>0).astype(int).to_numpy()
     base=pd.get_dummies(df[["chart_entry_year","first_observed_country"]].astype(str),drop_first=True,dtype=float)
     early=np.log1p(df[["streams_first_7d","countries_first_7d","active_days_first_7d"]].astype(float))
-    early=(early-early.mean())/early.std().replace(0,1)
+    early=early.loc[:,early.std().gt(0)]
+    early=(early-early.mean())/early.std()
     for stage,control in [("배경 보정",base),("첫 주 반응 추가",pd.concat([base,early],axis=1))]:
         for feature in named:
             x=pd.concat([control,df[[feature]].reset_index(drop=True)],axis=1)
@@ -251,11 +252,21 @@ def main():
     cv.to_csv(DATA/"cv_results_v2.csv",index=False)
     deltas=cv_deltas(df)
     fr=forest(df,named); fr.to_csv(DATA/"forest_v2.csv",index=False)
+    single=df.countries_first_7d.eq(1)
+    sub_df=df.loc[single].reset_index(drop=True)
+    sub_raw=raw.loc[single].reset_index(drop=True)
+    sub_cv=score_cv(sub_df,sub_raw,named,"_single_market")
+    sub_cv.to_csv(DATA/"cv_results_single_v2.csv",index=False)
+    sub_deltas=cv_deltas(sub_df,"_single_market")
+    sub_forest=forest(sub_df,named)
+    sub_forest.to_csv(DATA/"forest_single_v2.csv",index=False)
     info={"n":len(df),"artists":df.artist.nunique(),"artist_test":artist_result,
           "global_test":global_result,"global_entered":int(df.global_chart_entered.sum()),
           "expanded":int(df.expanded.sum()),"raw_features":len(loads),
           "cv":cv.to_dict(orient="records"),"forest_errors":fr.error.ne("").sum(),
-          "raw_missing_cells":int(raw.isna().sum().sum()),"cv_delta_ci":deltas}
+          "raw_missing_cells":int(raw.isna().sum().sum()),"cv_delta_ci":deltas,
+          "single_market_n":len(sub_df),"single_market_expanded":int(sub_df.expanded.sum()),
+          "single_market_cv_delta_ci":sub_deltas,"single_market_forest_errors":int(sub_forest.error.ne("").sum())}
     match_file=ROOT.parent/"match_rate_by_first_entry_year_2017_2024.csv"
     if match_file.exists():
         match=pd.read_csv(match_file)

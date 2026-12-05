@@ -57,6 +57,19 @@
       "high": -0.0018810575884305098
     }
   },
+  "single_market_n": 495,
+  "single_market_expanded": 63,
+  "single_market_cv_delta_ci": {
+    "representative": {
+      "low": -0.09898650128222736,
+      "high": -0.015534008254098505
+    },
+    "pca": {
+      "low": -0.1612103557189163,
+      "high": 0.0018891255989337814
+    }
+  },
+  "single_market_forest_errors": 0,
   "chart_tracks": 46524,
   "matched_tracks": 3854
 }

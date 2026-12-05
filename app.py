@@ -152,6 +152,10 @@ def expansion_tab(songs,cv_full,forest_full,cv_single,forest_single,count_full,c
         fig.update_xaxes(title=("진입곡의 추가 국가 수 배율 (IRR)" if count_outcome else "새 국가 진입 오즈비 (OR)")+" · 음향 변수 1 표준편차 증가")
         st.plotly_chart(finish(fig,470),width="stretch")
         st.caption(f"점은 {'추가 국가 수 배율(IRR)' if count_outcome else '진입 오즈비(OR)'}, 가로선은 95% 구간입니다. 황금색은 11개 변수의 FDR 보정 q<0.05입니다. 유효한 모형 {len(valid)}/11개.")
+        significant=valid.loc[valid.q.lt(.05)].sort_values("q")
+        if len(significant):
+            first=significant.iloc[0]
+            st.caption(f"이 조건에서 가장 뚜렷한 관련성: {first.label} · 배율 {first['or']:.2f} (95% 구간 {first.low:.2f}–{first.high:.2f}, q={first.q:.3f}). 음향 특성이 결과의 원인이라는 뜻은 아닙니다.")
     else: st.warning("이 표본에서는 음향 변수 회귀가 수렴하지 않았습니다.")
     st.markdown("**새 국가 진입 여부 예측 성능**")
     fig=go.Figure()

@@ -177,8 +177,6 @@ def global_tab(songs,summary,results,effect):
     curve.update_yaxes(title="평균 수준보다 높거나 낮은 스트리밍 관련성 (%)")
     st.plotly_chart(finish(curve,330),width="stretch")
     st.caption("가로축은 음이나 박자가 새로 시작되는 빈도이며 BPM(곡의 빠르기)과 다른 값입니다. 0은 표본 평균 수준입니다. 선은 연도·최초 진입 시장을 고려한 상대적 관련성, 옅은 영역은 95% 신뢰구간입니다. 실제 관측 범위의 가운데 90%만 그렸으며 인과효과는 아닙니다.")
-    r=summary["global_test"]
-    st.caption(f"전체 108개 PC에서 서로 다른 아티스트 곡의 소리 거리도 비교했습니다. 상위–상위 {r['hh']:.2f}, 상위–하위 {r['hl']:.2f}, 차이 {r['delta']:+.2f}로 차이가 작습니다. 따라서 인기곡 전반이 하나의 소리 유형으로 모인다는 근거는 약합니다.")
     with st.expander("분석 기준"):
         st.write("인기는 Global 차트에서 실제 관측된 90일 누적 스트리밍입니다. 국가 진입 수는 인기 순위에 쓰지 않습니다. 동점은 곡 ID 순서로 나눴습니다. Global 미진입곡은 하위 25%가 아닙니다.")
 

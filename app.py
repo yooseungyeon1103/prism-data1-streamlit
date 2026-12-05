@@ -128,7 +128,8 @@ def expansion_tab(songs,cv,forest,summary):
     st.caption(f"8–90일에 새 국가 차트에 들어간 곡 {summary['expanded']} / {len(songs)}곡 · Global은 국가 수에서 제외")
     stage=st.radio("보정 수준",["배경 보정","첫 주 반응 추가"],horizontal=True)
     f=forest[forest.stage.eq(stage)].copy()
-    f["label"]=f.feature.str.removeprefix("z_").str.replace("_",".").map(FEATURES).fillna(f.feature)
+    label_map={"z_"+key.replace(".","_"):value for key,value in FEATURES.items()}
+    f["label"]=f.feature.map(label_map).fillna(f.feature)
     valid=f.dropna(subset=["or","low","high"]).sort_values("or")
     if len(valid):
         fig=go.Figure(go.Scatter(x=valid["or"],y=valid.label,mode="markers",

@@ -94,10 +94,10 @@ def pca_section(loadings,variance):
             marker_color=[GOLD if v==family.contribution.max() else LIGHT for v in family.contribution],
             text=family.contribution.map(lambda v:f"{v:.1f}%"),textposition="outside",
             customdata=family.variables,hovertemplate="%{y}<br>PC 구성 비중 %{x:.1f}%<br>포함 변수 %{customdata}개<extra></extra>"))
-        bar.update_xaxes(title=f"{selected}를 구성하는 비중 (%)",range=[0,family.contribution.max()*1.22])
+        bar.update_xaxes(title=f"{selected}을 구성하는 비중 (%)",range=[0,family.contribution.max()*1.22])
         bar.update_yaxes(title="")
         st.plotly_chart(finish(bar,330),width="stretch")
-    st.caption(f"{selected}의 막대는 loading을 제곱해 소리 특성 종류별로 합친 구성 비중입니다. 합계는 100%입니다. 대역에 속한 변수가 많으면 비중도 커질 수 있으며, 인기나 확산에 미치는 영향의 크기를 뜻하지 않습니다. 원본 1,024개 음향 열 중 분석 가능한 {len(loadings)}개를 사용했고, {k}개 PC가 음향 분산의 {retained:.1%}를 보존합니다.")
+    st.caption(f"{selected}의 막대는 loading을 제곱해 소리 특성 종류별로 합친 구성 비중입니다. 합계는 100%입니다. Mel·Bark·ERB는 소리의 주파수를 구간별 수치로 나타내는 방식입니다. 대역에 속한 변수가 많으면 비중도 커질 수 있으며, 인기나 확산에 미치는 영향의 크기를 뜻하지 않습니다. 원본 1,024개 음향 열 중 분석 가능한 {len(loadings)}개를 사용했고, {k}개 PC가 음향 분산의 {retained:.1%}를 보존합니다.")
     with st.expander(f"{selected}의 개별 변수와 원래 loading 값"):
         detail=weight.assign(abs_loading=lambda x:x[selected].abs()).nlargest(12,"abs_loading")
         detail=detail.assign(음향_변수=detail.feature.map(loading_label),기여도=lambda x:x.contribution.round(2),

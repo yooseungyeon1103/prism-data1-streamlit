@@ -52,9 +52,9 @@ def pca_section(loadings,variance):
         fig.add_trace(go.Scatter(x=variance.pc,y=variance.cumulative*100,name="누적 설명 분산",line=dict(color=GREEN,width=3)))
         fig.add_hline(y=90,line_dash="dash",line_color=GOLD)
         fig.add_vline(x=k,line_dash="dot",line_color=DARK)
-        fig.add_annotation(x=k,y=90,text=f"{k}개 · {retained:.1%}",showarrow=True,ax=50,ay=-38)
+        fig.add_annotation(x=k,y=90,text=f"{k}개 · {retained:.1%}",showarrow=True,ax=65,ay=22)
         fig.update_layout(yaxis=dict(title="누적 설명 분산 (%)",range=[0,102]),
-            yaxis2=dict(title="PC별 (%)",overlaying="y",side="right",showgrid=False),legend=dict(orientation="h",y=1.15))
+            yaxis2=dict(title="PC별 (%)",overlaying="y",side="right",showgrid=False),showlegend=False)
         fig.update_xaxes(title="주성분 수",tickvals=sorted(set([1,k,200,400,600,800])))
         st.plotly_chart(finish(fig,330),width="stretch")
     with right:
@@ -156,7 +156,7 @@ def expansion_tab(songs,cv,forest,summary):
     with st.expander("모형과 한계"):
         st.write("A=진입 연도·최초 시장, B=A+첫 7일 스트리밍·국가 수·활동일, C=B+대표 음향 11개, D=B+학습 폴드에서 새로 계산한 전체 음향 PCA입니다. 모두 로지스틱 회귀입니다. 같은 색의 점끼리 비교하세요. 회귀 신뢰구간은 아티스트 군집을 보정하지 않은 일반 구간입니다. 아티스트의 이전 차트 성과와 레이블은 현재 앱 표본에 없어 보정하지 않았습니다. 관계는 인과효과를 뜻하지 않습니다.")
 
-st.title("음향의 소리, 글로벌 인기와 확산")
+st.title("음향 특성과 글로벌 인기·확산")
 st.caption("2017-01-01 ~ 2018-12-31 · Spotify Daily Charts × Music4All-Onion Essentia")
 try: songs,loadings,dist,cv,forest,summary,variance=load()
 except Exception as e:

@@ -24,13 +24,14 @@ div[data-baseweb="tab-list"]{gap:12px}div[data-baseweb="tab"]{font-weight:600}</
 
 @st.cache_data(show_spinner=False)
 def load():
-    required=["songs_v2.csv.gz","loadings_v2.csv.gz","artist_dist_v2.csv","cv_results_v2.csv","forest_v2.csv","summary_v2.json","variance.csv","cv_results_single_v2.csv","forest_single_v2.csv"]
+    required=["songs_v2.csv.gz","loadings_v2.csv.gz","artist_dist_v2.csv","cv_results_v2.csv","forest_v2.csv","summary_v2.json","variance.csv","cv_results_single_v2.csv","forest_single_v2.csv","count_forest_v2.csv","count_forest_single_v2.csv"]
     missing=[f for f in required if not (DATA/f).exists()]
     if missing: raise FileNotFoundError(", ".join(missing))
     return (pd.read_csv(DATA/required[0]),pd.read_csv(DATA/required[1]),pd.read_csv(DATA/required[2]),
             pd.read_csv(DATA/required[3]),pd.read_csv(DATA/required[4]),
             json.loads((DATA/required[5]).read_text(encoding="utf-8")),pd.read_csv(DATA/required[6]),
-            pd.read_csv(DATA/required[7]),pd.read_csv(DATA/required[8]))
+            pd.read_csv(DATA/required[7]),pd.read_csv(DATA/required[8]),
+            pd.read_csv(DATA/required[9]),pd.read_csv(DATA/required[10]))
 
 def finish(fig,height=400):
     fig.update_layout(height=height,template="plotly_white",font=dict(family="Arial",size=13,color=DARK),
@@ -124,12 +125,14 @@ def global_tab(songs,summary):
     with st.expander("분석 기준"):
         st.write("인기는 Global 차트에서 실제 관측된 90일 누적 스트리밍입니다. 국가 진입 수는 인기 순위에 쓰지 않습니다. 동점은 곡 ID 순서로 나눴습니다. Global 미진입곡은 하위 25%가 아닙니다.")
 
-def expansion_tab(songs,cv_full,forest_full,cv_single,forest_single,summary):
+def expansion_tab(songs,cv_full,forest_full,cv_single,forest_single,count_full,count_single,summary):
     st.subheader("음향 정보가 새 국가 진입을 설명할까?")
     sample=st.selectbox("분석 표본",["전체 곡","첫 주 1개국 차트 곡"])
     limited=sample!="전체 곡"
     cv=cv_single if limited else cv_full
-    forest=forest_single if limited else forest_full
+    outcome=st.radio("결과",["새 국가 진입 여부","진입곡의 추가 국가 수"],horizontal=True)
+    count_outcome=outcome=="진입곡의 추가 국가 수"
+    forest=(count_single if limited else count_full) if count_outcome else (forest_single if limited else forest_full)
     subset=songs[songs.countries_first_7d.eq(1)] if limited else songs
     ci=summary["single_market_cv_delta_ci"] if limited else summary["cv_delta_ci"]
     positive=subset.loc[subset.new_countries_8_90.gt(0),"new_countries_8_90"]
@@ -146,10 +149,11 @@ def expansion_tab(songs,cv_full,forest_full,cv_single,forest_single,summary):
             customdata=np.stack([valid.q,valid.low,valid.high],axis=1),
             hovertemplate="%{y}<br>OR %{x:.2f}<br>95% 구간 %{customdata[1]:.2f}–%{customdata[2]:.2f}<br>q %{customdata[0]:.3f}<extra></extra>"))
         fig.add_vline(x=1,line_dash="dash",line_color="#888")
-        fig.update_xaxes(title="새 국가 진입 오즈비 (음향 변수 1 표준편차 증가)")
+        fig.update_xaxes(title=("진입곡의 추가 국가 수 배율 (IRR)" if count_outcome else "새 국가 진입 오즈비 (OR)")+" · 음향 변수 1 표준편차 증가")
         st.plotly_chart(finish(fig,470),width="stretch")
-        st.caption(f"점은 오즈비, 가로선은 95% 구간입니다. 황금색은 11개 변수의 FDR 보정 q<0.05입니다. 유효한 모형 {len(valid)}/11개.")
+        st.caption(f"점은 {'추가 국가 수 배율(IRR)' if count_outcome else '진입 오즈비(OR)'}, 가로선은 95% 구간입니다. 황금색은 11개 변수의 FDR 보정 q<0.05입니다. 유효한 모형 {len(valid)}/11개.")
     else: st.warning("이 표본에서는 음향 변수 회귀가 수렴하지 않았습니다.")
+    st.markdown("**새 국가 진입 여부 예측 성능**")
     fig=go.Figure()
     for col,label,color,symbol in [("roc_auc","ROC-AUC",GREEN,"circle"),("pr_auc","PR-AUC",GOLD,"diamond")]:
         fig.add_trace(go.Scatter(x=cv[col],y=cv.model,mode="markers",name=label,marker=dict(color=color,size=13,symbol=symbol),
@@ -162,11 +166,11 @@ def expansion_tab(songs,cv_full,forest_full,cv_single,forest_single,summary):
     pca=cv.set_index("model").loc["D · B+전체 음향 PCA"]
     st.caption(f"대표 음향 추가: ROC-AUC {named.roc_auc-base.roc_auc:+.3f} (95% 구간 {ci['representative']['low']:+.3f}~{ci['representative']['high']:+.3f}), PR-AUC {named.pr_auc-base.pr_auc:+.3f}. 전체 PCA 추가: ROC-AUC {pca.roc_auc-base.roc_auc:+.3f} (95% 구간 {ci['pca']['low']:+.3f}~{ci['pca']['high']:+.3f}), PR-AUC {pca.pr_auc-base.pr_auc:+.3f}. 같은 곡과 분할, 아티스트 단위 재표집을 사용했습니다.")
     with st.expander("모형과 한계"):
-        st.write("A=진입 연도·최초 시장, B=A+첫 7일 스트리밍·국가 수·활동일, C=B+대표 음향 11개, D=B+학습 폴드에서 새로 계산한 전체 음향 PCA입니다. 모두 로지스틱 회귀입니다. 첫 주 1개국 표본은 첫 주에 여러 국가로 확산된 곡을 제외한 비교입니다. 같은 색의 점끼리 비교하세요. 회귀 신뢰구간은 아티스트 군집을 보정하지 않은 일반 구간입니다. 아티스트의 이전 차트 성과와 레이블은 현재 앱 표본에 없어 보정하지 않았습니다. 관계는 인과효과를 뜻하지 않습니다.")
+        st.write("진입 여부는 로지스틱 회귀 OR, 진입곡의 추가 국가 수는 진입한 곡만 대상으로 한 과산포 강건 포아송 평균 모형 IRR입니다. 후자는 0개국 곡에 대한 결과가 아닙니다. A=진입 연도·최초 시장, B=A+첫 7일 스트리밍·국가 수·활동일, C=B+대표 음향 11개, D=B+학습 폴드에서 새로 계산한 전체 음향 PCA입니다. 예측 성능은 진입 여부에 대해서만 계산했습니다. 첫 주 1개국 표본은 첫 주에 여러 국가로 확산된 곡을 제외한 비교입니다. 회귀 신뢰구간은 아티스트 군집을 보정하지 않은 일반 구간입니다. 아티스트의 이전 차트 성과와 레이블은 현재 앱 표본에 없어 보정하지 않았습니다. 관계는 인과효과를 뜻하지 않습니다.")
 
 st.title("음향 특성과 글로벌 인기·확산")
 st.caption("2017-01-01 ~ 2018-12-31 · Spotify Daily Charts × Music4All-Onion Essentia")
-try: songs,loadings,dist,cv,forest,summary,variance,cv_single,forest_single=load()
+try: songs,loadings,dist,cv,forest,summary,variance,cv_single,forest_single,count_full,count_single=load()
 except Exception as e:
     st.error(f"분석 파일을 읽을 수 없습니다: {e}")
     st.stop()
@@ -180,5 +184,5 @@ pca_section(loadings,variance)
 t1,t2,t3=st.tabs(["1. 아티스트 안의 인기곡","2. 글로벌 인기곡의 소리","3. 새 국가로의 확산"])
 with t1: artist_tab(songs,dist,summary)
 with t2: global_tab(songs,summary)
-with t3: expansion_tab(songs,cv,forest,cv_single,forest_single,summary)
+with t3: expansion_tab(songs,cv,forest,cv_single,forest_single,count_full,count_single,summary)
 st.caption("차트·음향 데이터에 모두 매칭되고 90일 관측 조건을 만족한 곡만 포함합니다. 이 결과를 전체 차트 곡이나 최근 음악 전체로 일반화할 수 없습니다.")

@@ -203,7 +203,7 @@ def forest(df,named):
     rows=[]; y=(df.new_countries_8_90>0).astype(int).to_numpy()
     base=pd.get_dummies(df[["chart_entry_year","first_observed_country"]].astype(str),drop_first=True,dtype=float)
     early=np.log1p(df[["streams_first_7d","countries_first_7d","active_days_first_7d"]].astype(float))
-    early=early.loc[:,early.std().gt(0)]
+    early=early.loc[:,early.std().gt(1e-10)]
     early=(early-early.mean())/early.std()
     for stage,control in [("배경 보정",base),("첫 주 반응 추가",pd.concat([base,early],axis=1))]:
         for feature in named:
@@ -224,6 +224,43 @@ def forest(df,named):
     for stage,g in out.groupby("stage"):
         ix=g.index[g.p.notna()]; p=out.loc[ix,"p"].to_numpy()
         order=np.argsort(p); q=np.empty(len(p)); q[order]=np.minimum.accumulate((p[order]*len(p)/(np.arange(len(p))+1))[::-1])[::-1]
+        out.loc[ix,"q"]=np.minimum(q,1)
+    return out
+
+
+def count_forest(df,named):
+    """이미 새 국가에 진입한 곡의 추가 국가 수: 과산포 강건 Poisson 평균 모형.
+
+    이 모형은 0곡을 제외한 조건부 평균의 관련성을 표시한다.
+    """
+    df=df.loc[df.new_countries_8_90.gt(0)].reset_index(drop=True)
+    y=df.new_countries_8_90.to_numpy(float)
+    top=df.first_observed_country.value_counts().head(5).index
+    market=df.first_observed_country.where(df.first_observed_country.isin(top),"기타")
+    base=pd.get_dummies(pd.DataFrame({"year":df.chart_entry_year.astype(str),"market":market}),drop_first=True,dtype=float)
+    early=np.log1p(df[["streams_first_7d","countries_first_7d","active_days_first_7d"]].astype(float))
+    early=early.loc[:,early.std().gt(1e-10)]
+    early=(early-early.mean())/early.std()
+    rows=[]
+    for stage,control in [("배경 보정",base),("첫 주 반응 추가",pd.concat([base,early],axis=1))]:
+        for feature in named:
+            x=sm.add_constant(pd.concat([control,df[[feature]]],axis=1),has_constant="add")
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error",RuntimeWarning)
+                    fit=sm.GLM(y,x,family=sm.families.Poisson()).fit(cov_type="HC3",maxiter=200)
+                beta=float(fit.params[feature]); se=float(fit.bse[feature])
+                rows.append({"stage":stage,"feature":feature,"or":float(np.exp(beta)),
+                             "low":float(np.exp(beta-1.96*se)),"high":float(np.exp(beta+1.96*se)),
+                             "p":float(fit.pvalues[feature]),"error":""})
+            except Exception as e:
+                rows.append({"stage":stage,"feature":feature,"or":np.nan,"low":np.nan,
+                             "high":np.nan,"p":np.nan,"error":str(e)[:120]})
+    out=pd.DataFrame(rows)
+    for stage,g in out.groupby("stage"):
+        ix=g.index[g.p.notna()]; p=out.loc[ix,"p"].to_numpy()
+        order=np.argsort(p); q=np.empty(len(p))
+        q[order]=np.minimum.accumulate((p[order]*len(p)/(np.arange(len(p))+1))[::-1])[::-1]
         out.loc[ix,"q"]=np.minimum(q,1)
     return out
 
@@ -260,6 +297,8 @@ def main():
     sub_deltas=cv_deltas(sub_df,"_single_market")
     sub_forest=forest(sub_df,named)
     sub_forest.to_csv(DATA/"forest_single_v2.csv",index=False)
+    count_forest(df,named).to_csv(DATA/"count_forest_v2.csv",index=False)
+    count_forest(sub_df,named).to_csv(DATA/"count_forest_single_v2.csv",index=False)
     info={"n":len(df),"artists":df.artist.nunique(),"artist_test":artist_result,
           "global_test":global_result,"global_entered":int(df.global_chart_entered.sum()),
           "expanded":int(df.expanded.sum()),"raw_features":len(loads),

@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 DATA=Path(__file__).resolve().parent/"data"
-GREEN="#166345"; DARK="#0D3D2D"; LIGHT="#A8CDBB"; GOLD="#E5AA24"
+GREEN="#166345"; DARK="#0D3D2D"; LIGHT="#A8CDBB"; GOLD="#E5AA24"; CORAL="#C47878"; PURPLE="#8C83B8"
 FEATURES={"lowlevel.average_loudness":"평균 음량","rhythm.danceability":"춤추기 좋은 리듬",
 "rhythm.bpm":"빠르기 (BPM)","lowlevel.spectral_centroid.mean":"소리의 밝기",
 "lowlevel.spectral_entropy.mean":"스펙트럼 복잡성","lowlevel.spectral_flux.mean":"소리 변화량",
@@ -40,6 +40,30 @@ def finish(fig,height=400):
         margin=dict(l=16,r=18,t=42,b=25),paper_bgcolor="white",plot_bgcolor="white",legend_title_text="")
     fig.update_xaxes(gridcolor="#E9EFEB",zeroline=False)
     fig.update_yaxes(gridcolor="#E9EFEB",zeroline=False)
+    return fig
+
+RELATION_COLORS={"유의한 양의 관계":GOLD,"유의한 음의 관계":CORAL,"유의하지 않음":GREEN}
+
+def relation_group(q, effect, baseline=0):
+    return np.where(q.lt(.05),np.where(effect.lt(baseline),"유의한 음의 관계","유의한 양의 관계"),"유의하지 않음")
+
+def regression_forest(frame, xcol, lowcol, highcol, baseline, size, hovertemplate):
+    data=frame.copy()
+    data["relation"]=relation_group(data.q,data[xcol],baseline)
+    fig=go.Figure()
+    for group,color in RELATION_COLORS.items():
+        rows=data.loc[data.relation.eq(group)]
+        if rows.empty:
+            fig.add_trace(go.Scatter(x=[baseline],y=[data.label.iloc[0]],mode="markers",
+                name=group,marker=dict(size=size,color=color),visible="legendonly",hoverinfo="skip"))
+            continue
+        fig.add_trace(go.Scatter(x=rows[xcol],y=rows.label,mode="markers",name=group,
+            marker=dict(size=size,color=color),
+            error_x=dict(type="data",symmetric=False,color=color,thickness=1.5,
+                array=rows[highcol]-rows[xcol],arrayminus=rows[xcol]-rows[lowcol]),
+            customdata=np.stack([rows.q,rows[lowcol],rows[highcol]],axis=1),
+            hovertemplate=hovertemplate))
+    fig.update_layout(showlegend=True,legend=dict(orientation="h",y=1.14,x=0))
     return fig
 
 def pcs(df): return sorted([c for c in df if c.startswith("PC") and c[2:].isdigit()],key=lambda c:int(c[2:]))
@@ -84,24 +108,39 @@ def pca_section(loadings,variance):
         fig.update_xaxes(title="주성분 수",tickvals=sorted(set([1,k,200,400,600,800])))
         st.plotly_chart(finish(fig,330),width="stretch")
     with right:
-        selected=st.selectbox("어떤 주성분을 볼까요?",[f"PC{i}" for i in range(1,min(k,20)+1)])
+        selected=st.selectbox("어떤 주성분을 볼까요?",[f"PC{i}" for i in range(1,k+1)])
         weight=loadings[["feature",selected]].copy()
         weight["family"]=weight.feature.map(loading_family)
         weight["contribution"]=100*weight[selected].pow(2)/weight[selected].pow(2).sum()
         family=weight.groupby("family",as_index=False).agg(contribution=("contribution","sum"),variables=("feature","size"))
+        family["input_share"]=100*family.variables/len(weight)
         family=family.sort_values("contribution")
-        bar=go.Figure(go.Bar(x=family.contribution,y=family.family,orientation="h",
-            marker_color=[GOLD if v==family.contribution.max() else LIGHT for v in family.contribution],
-            text=family.contribution.map(lambda v:f"{v:.1f}%"),textposition="outside",
-            customdata=family.variables,hovertemplate="%{y}<br>PC 구성 비중 %{x:.1f}%<br>포함 변수 %{customdata}개<extra></extra>"))
-        bar.update_xaxes(title=f"{selected}을 구성하는 비중 (%)",range=[0,family.contribution.max()*1.22])
+        bar=go.Figure()
+        for col,label,color in [("input_share","입력 변수 개수 비중",LIGHT),("contribution",f"{selected} 제곱 loading 비중",GREEN)]:
+            bar.add_trace(go.Bar(x=family[col],y=family.family,orientation="h",name=label,
+                marker_color=color,customdata=family.variables,
+                hovertemplate="%{y}<br>"+label+" %{x:.1f}%<br>변수 %{customdata}개<extra></extra>"))
+        bar.update_layout(barmode="group",legend=dict(orientation="h",y=1.17,x=0))
+        bar.update_xaxes(title="비중 (%)",range=[0,max(family.contribution.max(),family.input_share.max())*1.22])
         bar.update_yaxes(title="")
-        st.plotly_chart(finish(bar,330),width="stretch")
-    st.caption(f"{selected}의 막대는 loading을 제곱해 소리 특성 종류별로 합친 구성 비중입니다. 합계는 100%입니다. Mel·Bark·ERB는 소리의 주파수를 구간별 수치로 나타내는 방식입니다. 대역에 속한 변수가 많으면 비중도 커질 수 있으며, 인기나 확산에 미치는 영향의 크기를 뜻하지 않습니다. 원본 1,024개 음향 열 중 분석 가능한 {len(loadings)}개를 사용했고, {k}개 PC가 음향 분산의 {retained:.1%}를 보존합니다.")
-    with st.expander(f"{selected}의 개별 변수와 원래 loading 값"):
-        detail=weight.assign(abs_loading=lambda x:x[selected].abs()).nlargest(12,"abs_loading")
+        st.plotly_chart(finish(bar,330).update_layout(margin=dict(l=140,r=20,t=55,b=35)),width="stretch")
+    st.caption(f"범주별 왼쪽 막대는 전처리 후 입력 변수 개수의 비중, 오른쪽 막대는 {selected}에서 제곱 loading의 비중입니다. 각 비중은 합계 100%이며 인기나 확산의 영향 크기를 뜻하지 않습니다. 원본 1,024개 열 중 {len(loadings)}개를 PCA에 사용했고, {k}개 PC가 음향 분산의 {retained:.1%}를 보존합니다.")
+    top=weight.assign(abs_loading=lambda x:x[selected].abs()).nlargest(10,"abs_loading").sort_values("abs_loading")
+    loading_plot=go.Figure(go.Bar(x=top[selected],y=top.feature,orientation="h",marker_color=GREEN,
+        text=top[selected].map(lambda v:f"{v:+.3f}"),textposition="outside",
+        hovertemplate="%{y}<br>loading %{x:+.4f}<extra></extra>"))
+    loading_plot.add_vline(x=0,line_color="#888")
+    loading_plot.update_xaxes(title=f"{selected} loading (부호 유지)")
+    loading_plot.update_yaxes(title="")
+    st.markdown(f"**{selected} 개별 변수 절대 loading 상위 10개**")
+    st.plotly_chart(finish(loading_plot,440).update_layout(margin=dict(l=350,r=75,t=42,b=55)),width="stretch")
+    with st.expander(f"{selected}의 전체 개별 변수 loading 검색·확인"):
+        term=st.text_input("변수명 검색",key="loading_search",placeholder="원본 변수명 또는 한글 설명")
+        detail=weight.assign(abs_loading=lambda x:x[selected].abs()).sort_values("abs_loading",ascending=False)
         detail=detail.assign(음향_변수=detail.feature.map(loading_label),기여도=lambda x:x.contribution.round(2),
-                             방향=lambda x:np.where(x[selected].ge(0),"+","−"),원래_loading=lambda x:x[selected].round(3))
+                             방향=lambda x:np.where(x[selected].ge(0),"+","−"),원래_loading=lambda x:x[selected].round(4))
+        if term:
+            detail=detail[detail.feature.str.contains(term,case=False,regex=False)|detail.음향_변수.str.contains(term,case=False,regex=False)]
         st.dataframe(detail[["음향_변수","기여도","방향","원래_loading","feature"]].rename(columns={"기여도":"PC 구성 비중 (%)","feature":"원본 변수명"}),hide_index=True,width="stretch")
         st.caption("원래 loading의 +/−는 PC 축의 방향입니다. PCA 축의 부호 자체는 뒤집혀도 같은 분석이므로 좋고 나쁨을 뜻하지 않습니다.")
 
@@ -141,7 +180,8 @@ def global_tab(songs,summary,results,effect):
     groups=["하위 25%","25–50%","50–75%","상위 25%"]
     st.caption(f"Global 차트 진입 {len(g)}곡의 관측 스트리밍 순위로 4등분 · 미진입 {len(songs)-len(g)}곡은 별도")
     matrix=[[g.loc[g.global_group.eq(x),"z_"+f.replace(".","_")].mean() for x in groups] for f in FEATURES]
-    heat=go.Figure(go.Heatmap(z=matrix,x=groups,y=list(FEATURES.values()),zmid=0,
+    axis_labels=["상위 75–100%","상위 50–75%","상위 25–50%","상위 0–25%"]
+    heat=go.Figure(go.Heatmap(z=matrix,x=axis_labels,y=list(FEATURES.values()),zmid=0,
         colorscale=[[0,LIGHT],[.5,"#F7F9F7"],[1,GOLD]],colorbar=dict(title="표준화<br>평균"),
         hovertemplate="%{x}<br>%{y}: %{z:.2f}<extra></extra>"))
     heat.update_yaxes(autorange="reversed")
@@ -149,12 +189,8 @@ def global_tab(songs,summary,results,effect):
     st.caption("열은 Global 스트리밍 순위, 행은 음향 변수입니다. 그룹별 곡 수: "+" · ".join(f"{x} {sum(g.global_group.eq(x))}곡" for x in groups))
     st.markdown("**어떤 음향 변수가 Global 차트 성과와 관련됐을까?**")
     ranked=results.sort_values("percent").copy()
-    forest=go.Figure(go.Scatter(x=ranked.percent,y=ranked.label,mode="markers",
-        marker=dict(size=12,color=np.where(ranked.q.lt(.05),GOLD,GREEN)),
-        error_x=dict(type="data",symmetric=False,array=ranked.high_percent-ranked.percent,
-                     arrayminus=ranked.percent-ranked.low_percent),
-        customdata=np.stack([ranked.q,ranked.low_percent,ranked.high_percent],axis=1),
-        hovertemplate="%{y}<br>예상 스트리밍 변화 %{x:+.1f}%<br>95% 구간 %{customdata[1]:+.1f}~%{customdata[2]:+.1f}%<br>q=%{customdata[0]:.3f}<extra></extra>"))
+    forest=regression_forest(ranked,"percent","low_percent","high_percent",0,12,
+        "%{y}<br>예상 스트리밍 변화 %{x:+.1f}%<br>95% 구간 %{customdata[1]:+.1f}~%{customdata[2]:+.1f}%<br>q=%{customdata[0]:.3f}<extra></extra>")
     forest.add_vline(x=0,line_dash="dash",line_color="#888")
     forest.update_xaxes(title="음향 변수 1표준편차 증가와 관련된 Global 스트리밍 변화 (%)")
     forest.update_yaxes(title="")
@@ -162,7 +198,8 @@ def global_tab(songs,summary,results,effect):
     significant=results.loc[results.q.lt(.05)].sort_values("q")
     if len(significant):
         top=significant.iloc[0]
-        st.caption(f"황금색: 11개 변수를 함께 검토해 보정한 뒤에도 관계가 확인된 변수. {top.label}가 1표준편차 높을 때 관측된 Global 90일 스트리밍은 약 {top.percent:.0f}% 높게 관련됐습니다(95% 구간 {top.low_percent:.0f}~{top.high_percent:.0f}%, q={top.q:.3f}).")
+        direction="높게" if top.percent>=0 else "낮게"
+        st.caption(f"11개 변수를 함께 검토해 보정한 뒤에도 관계가 확인된 변수: {top.label}가 1표준편차 높을 때 관측된 Global 90일 스트리밍은 약 {abs(top.percent):.0f}% {direction} 관련됐습니다(95% 구간 {top.low_percent:.0f}~{top.high_percent:.0f}%, q={top.q:.3f}).")
     else:
         st.caption("11개 변수의 다중검정을 보정한 뒤 뚜렷한 관계는 확인되지 않았습니다.")
     st.markdown("**소리 시작 빈도가 달라질 때의 스트리밍 차이**")
@@ -198,15 +235,12 @@ def expansion_tab(songs,cv_full,forest_full,cv_single,forest_single,count_full,c
     f["label"]=f.feature.map(label_map).fillna(f.feature)
     valid=f.dropna(subset=["or","low","high"]).sort_values("or")
     if len(valid):
-        fig=go.Figure(go.Scatter(x=valid["or"],y=valid.label,mode="markers",
-            marker=dict(size=10,color=np.where(valid.q.lt(.05),GOLD,GREEN)),
-            error_x=dict(type="data",symmetric=False,array=valid.high-valid["or"],arrayminus=valid["or"]-valid.low),
-            customdata=np.stack([valid.q,valid.low,valid.high],axis=1),
-            hovertemplate="%{y}<br>OR %{x:.2f}<br>95% 구간 %{customdata[1]:.2f}–%{customdata[2]:.2f}<br>q %{customdata[0]:.3f}<extra></extra>"))
+        fig=regression_forest(valid,"or","low","high",1,10,
+            "%{y}<br>배율 %{x:.2f}<br>95% 구간 %{customdata[1]:.2f}–%{customdata[2]:.2f}<br>q %{customdata[0]:.3f}<extra></extra>")
         fig.add_vline(x=1,line_dash="dash",line_color="#888")
         fig.update_xaxes(title=("진입곡의 추가 국가 수 배율 (IRR)" if count_outcome else "새 국가 진입 오즈비 (OR)")+" · 음향 변수 1 표준편차 증가")
         st.plotly_chart(finish(fig,470),width="stretch")
-        st.caption(f"점은 {'추가 국가 수 배율(IRR)' if count_outcome else '진입 오즈비(OR)'}, 가로선은 95% 구간입니다. 황금색은 11개 변수의 FDR 보정 q<0.05입니다. 유효한 모형 {len(valid)}/11개.")
+        st.caption(f"점은 {'추가 국가 수 배율(IRR)' if count_outcome else '진입 오즈비(OR)'}, 가로선은 95% 구간입니다. FDR 보정 q<0.05 기준. 유효한 모형 {len(valid)}/11개.")
         significant=valid.loc[valid.q.lt(.05)].sort_values("q")
         if len(significant):
             first=significant.iloc[0]
@@ -214,7 +248,7 @@ def expansion_tab(songs,cv_full,forest_full,cv_single,forest_single,count_full,c
     else: st.warning("이 표본에서는 음향 변수 회귀가 수렴하지 않았습니다.")
     st.markdown("**새 국가 진입 여부 예측 성능**")
     fig=go.Figure()
-    for col,label,color,symbol in [("roc_auc","ROC-AUC",GREEN,"circle"),("pr_auc","PR-AUC",GOLD,"diamond")]:
+    for col,label,color,symbol in [("roc_auc","ROC-AUC",GREEN,"circle"),("pr_auc","PR-AUC",PURPLE,"diamond")]:
         fig.add_trace(go.Scatter(x=cv[col],y=cv.model,mode="markers",name=label,marker=dict(color=color,size=13,symbol=symbol),
             hovertemplate="%{y}: %{x:.3f}<extra></extra>"))
     fig.update_xaxes(title="아티스트 분리 5-fold 교차검증 점수",range=[0,1])
